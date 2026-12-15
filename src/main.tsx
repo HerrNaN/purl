@@ -18,6 +18,9 @@ import {
   Grid3x3,
   Image,
 } from 'lucide-react'
+import { alignSavedRows, parts, eachCell, withColors } from './sections'
+import { symbol } from './symbols'
+import { SectionPicker } from './SectionsPanel'
 import Board, { tools } from './Board'
 import {
   blank,
@@ -35,7 +38,7 @@ const key = 'purl.library.v1'
 function load(): Pattern[] {
   try {
     const saved = JSON.parse(localStorage.getItem(key) || 'null')
-    if (saved?.length) return saved
+    if (saved?.length) return saved.map(alignSavedRows)
   } catch {}
   return [sample()]
 }
@@ -105,8 +108,22 @@ function App() {
   const [width, setWidth] = useState(0),
     [height, setHeight] = useState(0)
   const [name, setName] = useState('')
-  const counts = p.colors.map(() => 0)
-  p.cells.forEach((v) => counts[v]++)
+  const [sectionIndex, focusSection] = useState(0)
+  const symbols = !!p.showSymbols
+  function setSymbols(visible: boolean) {
+    update({ ...p, showSymbols: visible })
+  }
+  const [mark, setMark] = useState('')
+  const bands = parts(p)
+  const section = Math.min(sectionIndex, bands.length - 1)
+  const palette = bands[section].colors
+  const counts = palette.map(() => 0)
+  eachCell(p, (i, s) => {
+    if (s === section) counts[p.cells[i]]++
+  })
+  const duplicate = palette.some(
+    (_, i) => i !== editing && symbol(p, i) === mark.trim(),
+  )
   useEffect(() => {
     try {
       localStorage.setItem(key, JSON.stringify(library))
@@ -128,18 +145,27 @@ function App() {
   }
   function undo() {
     if (!past.length) return
-    update({ ...past[past.length - 1], repeats: p.repeats })
+    update({
+      ...past[past.length - 1],
+      repeats: p.repeats,
+      showSymbols: p.showSymbols,
+    })
     setPast(past.slice(0, -1))
     setFuture([...future, p])
   }
   function redo() {
     if (!future.length) return
-    update({ ...future[future.length - 1], repeats: p.repeats })
+    update({
+      ...future[future.length - 1],
+      repeats: p.repeats,
+      showSymbols: p.showSymbols,
+    })
     setFuture(future.slice(0, -1))
     setPast([...past, p])
   }
   function switchTo(next: Pattern, all = library) {
     setLibrary([next, ...all.filter((item) => item.id !== next.id)])
+    focusSection(0)
     setActive(1)
     setPast([])
     setFuture([])
@@ -161,11 +187,23 @@ function App() {
   }
   function edit(i: number) {
     setEditing(i)
-    setColor(p.colors[i] || { name: '', hex: '#9588be' })
-    open(i < 0 ? 'Add yarn' : 'Edit yarn')
+    let next = i < 0 ? p.colors.length : i
+    while (i < 0 && palette.some((_, j) => symbol(p, j) === symbol(p, next)))
+      next++
+    setMark(symbol(p, next))
+    setColor(palette[i] || { name: '', hex: '#9588be' })
+    open(
+      symbols
+        ? i < 0
+          ? 'Add symbol'
+          : 'Map symbol'
+        : i < 0
+          ? 'Add yarn'
+          : 'Edit yarn',
+    )
   }
   function download(asChart: boolean) {
-    const c = asChart ? chart(p) : canvas(1, 1)
+    const c = asChart ? chart(p, symbols) : canvas(1, 1)
     if (!asChart) fabric(c, p, mode)
     const a = document.createElement('a')
     a.download = p.title + ' - ' + (asChart ? 'chart' : mode) + '.png'
@@ -175,7 +213,7 @@ function App() {
   }
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
-      if (modal) return
+      if (modal || e.target instanceof HTMLInputElement) return
       const k = e.key.toLowerCase()
       if (e.metaKey || e.ctrlKey) {
         if (k === 'z' || k === 'y') {
@@ -185,7 +223,11 @@ function App() {
         }
         return
       }
-      if (k === 'escape') setDrawer(false)
+      if (k === 'escape') {
+        if (!drawer && tool === 'Sections') setTool('Pencil')
+        setDrawer(false)
+      }
+      if (k === 's') setTool('Sections')
       if (k === 'm') setMirror(!mirror)
       if (k === '?') open('Keyboard shortcuts')
       const match = tools.find((t) => t[2].toLowerCase() === k)
@@ -265,14 +307,17 @@ function App() {
           <Palette />
           <span
             className="activeDot"
-            style={{ background: p.colors[active].hex }}
+            style={{ background: palette[active].hex }}
           />
         </button>
       </header>
       <div className="layout">
         <Board
-          key={[p.id, p.w, p.h].join()}
+          key={p.id}
           pattern={p}
+          symbols={symbols}
+          section={section}
+          focusSection={focusSection}
           onRenderer={setRenderer}
           commit={commit}
           active={active}
@@ -281,27 +326,49 @@ function App() {
           select={setTool}
           mirror={mirror}
           toggleMirror={() => setMirror(!mirror)}
-          toggle={() =>
-            update({ ...p, repeats: { visible: !p.repeats?.visible } })
-          }
-          resize={() => dimensions(false)}
+          setRepeats={(repeats) => update({ ...p, repeats })}
+          resize={() => (p.sections ? setTool('Sections') : dimensions(false))}
           help={() => open('Keyboard shortcuts')}
         />
         {drawer && <div className="cover" onClick={() => setDrawer(false)} />}
         <aside className={drawer ? 'show' : ''}>
-          <section>
+          <section className="palette">
+            <div className="viewOptions">
+              <div className="tabs">
+                <button
+                  aria-pressed={!symbols}
+                  onClick={() => setSymbols(false)}
+                >
+                  Colors
+                </button>
+                <button aria-pressed={symbols} onClick={() => setSymbols(true)}>
+                  Symbols
+                </button>
+              </div>
+            </div>
+            {p.sections && (
+              <SectionPicker
+                pattern={p}
+                index={section}
+                select={focusSection}
+              />
+            )}
             <div className="row">
-              <h2>Yarn palette</h2>
-              <button title="Add yarn" onClick={() => edit(-1)}>
+              <h2>{symbols ? 'Symbol colors' : 'Yarn palette'}</h2>
+              <button
+                title={symbols ? 'Add symbol' : 'Add yarn'}
+                onClick={() => edit(-1)}
+              >
                 <Plus />
               </button>
             </div>
-            {p.colors.map(({ hex, name }, i) => (
+            {palette.map(({ hex, name }, i) => (
               <div
                 className={'color ' + (i === active ? 'selected' : '')}
                 key={i}
               >
                 <button onClick={() => pick(i)} aria-pressed={active === i}>
+                  {symbols && <span className="glyph">{symbol(p, i)}</span>}
                   <span className="swatch" style={{ backgroundColor: hex }}>
                     {i === active && (
                       <Check
@@ -322,8 +389,11 @@ function App() {
                     {counts[i]} {counts[i] === 1 ? 'st' : 'sts'}
                   </small>
                 </button>
-                <button title={'Edit ' + name} onClick={() => edit(i)}>
-                  <Ellipsis />
+                <button
+                  title={symbols ? 'Map ' + symbol(p, i) : 'Edit ' + name}
+                  onClick={() => edit(i)}
+                >
+                  {symbols ? <Pencil /> : <Ellipsis />}
                 </button>
               </div>
             ))}
@@ -468,18 +538,75 @@ function App() {
               </button>
             </form>
           )}
-          {['Add yarn', 'Edit yarn'].includes(modal) && (
+          {['Add yarn', 'Edit yarn', 'Add symbol', 'Map symbol'].includes(
+            modal,
+          ) && (
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                const colors = p.colors.slice()
-                const index = editing < 0 ? colors.length : editing
-                colors[index] = { ...color, name: color.name.trim() }
-                commit({ ...p, colors })
+                const index = editing < 0 ? palette.length : editing
+                const updated = withColors(
+                  p,
+                  bands.map((band, i) => {
+                    if (editing >= 0 && i !== section) return band.colors
+                    const colors = band.colors.slice()
+                    colors[index] = { ...color, name: color.name.trim() }
+                    return colors
+                  }),
+                )
+                updated.symbols = palette.map((_, j) => symbol(p, j))
+                updated.symbols[index] = mark.trim()
+                commit(updated)
                 pick(index)
                 close()
               }}
             >
+              {symbols && (
+                <>
+                  <label>
+                    Symbol
+                    <input
+                      value={mark}
+                      maxLength={3}
+                      onChange={(e) => setMark(e.target.value)}
+                    />
+                  </label>
+                  {duplicate && <p>This symbol is already in use.</p>}
+                  {p.sections && (
+                    <p>
+                      {editing < 0
+                        ? 'New symbols start with this color in all sections.'
+                        : 'Symbol changes apply everywhere. Color changes apply to section ' +
+                          (section + 1) +
+                          '.'}
+                    </p>
+                  )}
+                </>
+              )}
+              {editing >= 0 && (
+                <div className="colorChoices">
+                  {Array.from(
+                    new Map(
+                      bands.flatMap((b) =>
+                        b.colors.map((c) => [c.hex, c] as const),
+                      ),
+                    ).values(),
+                  ).map((yarn) => (
+                    <button
+                      type="button"
+                      key={yarn.hex}
+                      title={'Use ' + yarn.name}
+                      onClick={() => setColor(yarn)}
+                      aria-pressed={color.hex === yarn.hex}
+                    >
+                      <span
+                        className="swatch"
+                        style={{ backgroundColor: yarn.hex }}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
               <label>
                 Yarn name
                 <input
@@ -511,8 +638,11 @@ function App() {
               {editing === 0 && (
                 <p>This yarn is the background and eraser color.</p>
               )}
-              <button className="primary wide" disabled={!color.name.trim()}>
-                {editing < 0 ? 'Add yarn' : 'Save changes'}
+              <button
+                className="primary wide"
+                disabled={!color.name.trim() || !mark.trim() || duplicate}
+              >
+                {editing < 0 ? modal : 'Save changes'}
               </button>
               {editing > 0 && p.colors.length > 2 && (
                 <button
@@ -520,15 +650,22 @@ function App() {
                   type="button"
                   onClick={() => {
                     if (
-                      counts[editing] &&
+                      (p.sections || counts[editing]) &&
                       !confirm(
-                        'Replace all stitches in this yarn with the background color?',
+                        'Remove this symbol from every section and replace its stitches with the background?',
                       )
                     )
                       return
                     commit({
-                      ...p,
-                      colors: p.colors.filter((_, i) => i !== editing),
+                      ...withColors(
+                        p,
+                        bands.map((b) =>
+                          b.colors.filter((_, i) => i !== editing),
+                        ),
+                      ),
+                      symbols: palette
+                        .map((_, i) => symbol(p, i))
+                        .filter((_, i) => i !== editing),
                       cells: p.cells.map((i) =>
                         i === editing ? 0 : i > editing ? i - 1 : i,
                       ),
@@ -543,7 +680,7 @@ function App() {
                     close()
                   }}
                 >
-                  Remove yarn
+                  {symbols ? 'Remove symbol' : 'Remove yarn'}
                 </button>
               )}
             </form>
@@ -558,7 +695,8 @@ function App() {
               )}
               <button className="wide primary" onClick={() => download(true)}>
                 <Grid3x3 />
-                Chart with yarn key · PNG
+                {symbols ? 'Symbol chart with key' : 'Chart with yarn key'} ·
+                PNG
               </button>
               <button className="wide outline" onClick={() => download(false)}>
                 <Image />
@@ -575,6 +713,7 @@ function App() {
           {modal === 'Keyboard shortcuts' &&
             [
               ...tools.map(([name, , k]) => [name, k]),
+              ['Sections', 'S'],
               ['Mirror', 'M'],
               ['Fit to view', '0'],
               ['Select yarn', '1 – 9'],

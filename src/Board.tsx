@@ -5,6 +5,7 @@ import {
   useState,
   useEffect,
   type PointerEvent,
+  type WheelEvent,
 } from 'react'
 import {
   Pencil,
@@ -21,9 +22,13 @@ import {
   Grid2x2,
   Keyboard,
   ChevronDown,
+  Settings2,
+  PanelsTopLeft,
 } from 'lucide-react'
+import { SectionEditor } from './SectionsPanel'
 import { GridSurface } from './GridSurface'
-import { paint, wrap, type Pattern, type Point } from './pattern'
+import { locate, regions } from './sections'
+import { paint, type Pattern, type Point } from './pattern'
 
 export const tools = [
   ['Pencil', Pencil, 'B'],
@@ -35,6 +40,9 @@ export const tools = [
   ['Pan', Hand, 'H'],
 ] as const
 type Props = {
+  symbols: boolean
+  section: number
+  focusSection: (i: number) => void
   pattern: Pattern
   commit: (p: Pattern) => void
   active: number
@@ -43,7 +51,7 @@ type Props = {
   select: (s: string) => void
   mirror: boolean
   toggleMirror: () => void
-  toggle: () => void
+  setRepeats: (repeats: NonNullable<Pattern['repeats']>) => void
   resize: () => void
   help: () => void
   onRenderer: (name: string) => void
@@ -107,6 +115,9 @@ const GridAxis = memo(function GridAxis({
 
 export default function Board({
   pattern: p,
+  symbols,
+  section,
+  focusSection,
   commit,
   active,
   pick,
@@ -114,11 +125,13 @@ export default function Board({
   select,
   mirror,
   toggleMirror,
-  toggle,
+  setRepeats,
   resize,
   help,
   onRenderer,
 }: Props) {
+  const editingSections = tool === 'Sections'
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null)
   const area = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const gpuCanvas = useRef<HTMLCanvasElement>(null)
@@ -154,11 +167,15 @@ export default function Board({
     }
   }, [])
   useLayoutEffect(() => {
-    view.current!.update(draft || p, grid, mirror)
-  }, [draft, p, grid, mirror])
+    view.current!.update(draft || p, grid, mirror, symbols)
+  }, [draft, p, grid, mirror, symbols])
   useEffect(() => {
     function down(e: KeyboardEvent) {
-      if (document.querySelector('dialog')) return
+      if (
+        document.querySelector('dialog') ||
+        e.target instanceof HTMLInputElement
+      )
+        return
       if (e.code === 'Space' && e.target === document.body) {
         e.preventDefault()
         setSpace(true)
@@ -176,26 +193,58 @@ export default function Board({
     }
   }, [])
   const repeating = !!p.repeats?.visible
+  const [editable, setEditable] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const options = useRef<HTMLDivElement>(null)
+  const optionsButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!optionsOpen) return
+    function dismiss(event: Event) {
+      if (!options.current?.contains(event.target as Node))
+        setOptionsOpen(false)
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setOptionsOpen(false)
+        optionsButton.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [optionsOpen])
   const { w: columns, h: rows } = p
   function position(e: PointerEvent) {
     return view.current!.point(e.clientX, e.clientY)
   }
-  const inside = ({ x, y }: Point) =>
-    repeating || (x >= 0 && y >= 0 && x < columns && y < rows)
+  const bounds = regions(p)
+  const inside = ({ x, y }: Point) => !!locate(p, bounds, x, y, editable)
   function start(e: PointerEvent<HTMLDivElement>) {
     if (drag.current) return
     const mode =
-      space || e.button === 1 ? 'Pan' : e.button === 2 ? 'Eraser' : tool
+      editingSections || space || e.button === 1
+        ? 'Pan'
+        : e.button === 2
+          ? 'Eraser'
+          : tool
     const first = mode === 'Pan' ? { x: e.clientX, y: e.clientY } : position(e)
     if (mode === 'Pan') setHover(undefined)
-    if (mode !== 'Pan' && !inside(first)) return
-    if (mode === 'Eyedropper') {
-      pick(p.cells[wrap(first.y, p.h) * p.w + wrap(first.x, p.w)])
+    const hit =
+      mode === 'Pan' ? null : locate(p, bounds, first.x, first.y, editable)
+    if (mode !== 'Pan' && !hit) return
+    if (hit && hit.section !== section) focusSection(hit.section)
+    if (mode === 'Eyedropper' && hit) {
+      pick(p.cells[hit.index])
       return
     }
     const color = mode === 'Eraser' ? 0 : active
     const current =
-      mode === 'Pan' ? p : paint(p, first, first, color, mode, mirror)
+      mode === 'Pan' ? p : paint(p, first, first, color, mode, mirror, editable)
     if (mode === 'Fill') {
       commit(current)
       return
@@ -225,6 +274,7 @@ export default function Board({
       d.color,
       d.mode,
       mirror,
+      editable,
     )
     d.last = b
     setDraft(d.current)
@@ -237,10 +287,15 @@ export default function Board({
     setDraft(undefined)
     if (e.pointerType === 'touch') setHover(undefined)
   }
-  const isPan = space || tool === 'Pan'
+  const isPan = editingSections || space || tool === 'Pan'
   const changeZoom = (d: number) => {
     if (hover) setHover(undefined)
     view.current!.zoomBy(d)
+  }
+  function wheel(e: WheelEvent) {
+    if (e.ctrlKey || !e.deltaY) return
+    const pixels = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 100 : 1
+    changeZoom((-e.deltaY * pixels) / 10)
   }
   return (
     <main className="workspace">
@@ -253,13 +308,14 @@ export default function Board({
         onPointerCancel={end}
         onLostPointerCapture={end}
         onContextMenu={(e) => e.preventDefault()}
-        style={{ cursor: isPan ? 'grab' : undefined }}
-        onWheel={(e) => {
-          if (e.ctrlKey || !e.deltaY) return
-          // Trackpads send many small pixel deltas per wheel notch.
-          const pixels = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 100 : 1
-          changeZoom((-e.deltaY * pixels) / 10)
+        style={{
+          cursor: isPan
+            ? 'grab'
+            : repeating && editable
+              ? 'crosshair'
+              : undefined,
         }}
+        onWheel={wheel}
       >
         <div className="area" ref={area} />
         <canvas className="gpuGrid" ref={gpuCanvas} aria-hidden="true" />
@@ -267,7 +323,7 @@ export default function Board({
         <div
           className="sheet"
           ref={sheet}
-          data-repeat={repeating}
+          data-repeat={repeating || !!p.sections}
           style={{ cursor: isPan ? 'grab' : 'crosshair' }}
         >
           {grid && !repeating && (
@@ -276,6 +332,46 @@ export default function Board({
               <GridAxis count={rows} vertical />
             </>
           )}
+          {editingSections && (
+            <div
+              className={space ? 'sectionLayer panning' : 'sectionLayer'}
+              ref={setLayer}
+            />
+          )}
+          {grid &&
+            !editingSections &&
+            p.sections &&
+            bounds.map((r, i) => (
+              <div
+                key={i}
+                className={
+                  'sectionBorder ' +
+                  p.sections!.axis +
+                  (i === section ? ' focused' : '')
+                }
+                style={{
+                  left: (r.x / columns) * 100 + '%',
+                  top: (r.y / rows) * 100 + '%',
+                  width: (r.w / columns) * 100 + '%',
+                  height: (r.h / rows) * 100 + '%',
+                }}
+              >
+                {!repeating && (
+                  <button
+                    className="sectionTag"
+                    title={`Edit section ${i + 1} · ${r.w} × ${r.h}`}
+                    aria-label={`Edit section ${i + 1}`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      focusSection(i)
+                      select('Sections')
+                    }}
+                  >
+                    {i + 1}
+                  </button>
+                )}
+              </div>
+            ))}
           {hover && !isPan && (
             <div
               className="cellHover"
@@ -289,9 +385,37 @@ export default function Board({
           )}
         </div>
       </div>
-      <div className="repeats float">
+      {editingSections && layer && (
+        <SectionEditor
+          key={[
+            section,
+            p.w,
+            p.h,
+            bounds.length,
+            bounds[section].w,
+            bounds[section].h,
+          ].join()}
+          pattern={p}
+          index={section}
+          select={focusSection}
+          commit={commit}
+          layer={layer}
+          wheel={wheel}
+          done={() => select('Pencil')}
+        />
+      )}
+      <div className="repeats float" hidden={editingSections}>
+        <button
+          title="Sections (S)"
+          aria-label="Sections"
+          onClick={() => select('Sections')}
+        >
+          <PanelsTopLeft />
+          <span>Sections</span>
+        </button>
+        <i />
         <button title="Resize grid" onClick={resize}>
-          Grid{' '}
+          <span>Grid</span>{' '}
           <strong>
             {columns} × {rows}
           </strong>
@@ -305,12 +429,51 @@ export default function Board({
           aria-checked={repeating}
           onClick={() => {
             setHover(undefined)
-            toggle()
+            setEditable(false)
+            setRepeats({ visible: !repeating })
           }}
         >
           Show repeats
           <span />
         </button>
+        <div ref={options}>
+          <button
+            ref={optionsButton}
+            title="Repeat options"
+            aria-label="Repeat options"
+            aria-expanded={optionsOpen}
+            aria-controls="repeat-options"
+            onClick={() => setOptionsOpen(!optionsOpen)}
+          >
+            <Settings2 />
+          </button>
+          <div
+            className="repeatMenu float"
+            id="repeat-options"
+            hidden={!optionsOpen}
+          >
+            <button
+              disabled={!repeating}
+              className="switch"
+              role="switch"
+              aria-label="Edit repeats"
+              aria-describedby="repeat-hint"
+              aria-checked={editable}
+              onClick={() => {
+                setHover(undefined)
+                setEditable(!editable)
+              }}
+            >
+              Edit repeats
+              <span />
+            </button>
+            <p id="repeat-hint">
+              {repeating
+                ? 'Edits to any copy update the whole pattern.'
+                : 'Turn on Show repeats to edit copies.'}
+            </p>
+          </div>
+        </div>
       </div>
       <div className="toolbar float">
         {tools.map(([name, Icon, key]) => (

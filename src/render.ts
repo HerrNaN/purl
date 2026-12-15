@@ -1,4 +1,6 @@
-import type { Pattern } from './pattern'
+import { wrap, type Pattern } from './pattern'
+import { regions, eachCell } from './sections'
+import { symbol, drawSymbol } from './symbols'
 
 export const fabrics = ['Knit', 'Weave', 'Cross-stitch'] as const
 export type Fabric = (typeof fabrics)[number]
@@ -141,12 +143,50 @@ export function fabric(
   c.height = height * rows
   const ctx = c.getContext('2d')!
   const weave = mode === 'Weave'
-  const tiles = p.colors.map(({ hex }, i) => {
-    if (mode === 'Cross-stitch')
-      return [crossStitch(size, p.colors[0].hex, i === 0 ? undefined : hex)]
-    const tile = stitch(hex, size, knit, false)
-    return weave ? [tile, stitch(hex, size, false, true)] : [tile]
-  })
+  const bounds = regions(p)
+  const cache = new Map<string, HTMLCanvasElement[]>()
+  const tiles = bounds.map(({ colors }) =>
+    colors.map(({ hex }, i) => {
+      const cloth = colors[0].hex
+      const key = mode === 'Cross-stitch' ? cloth + (i === 0 ? '' : hex) : hex
+      const existing = cache.get(key)
+      if (existing) return existing
+      const tile =
+        mode === 'Cross-stitch'
+          ? crossStitch(size, cloth, i === 0 ? undefined : hex)
+          : stitch(hex, size, knit, false)
+      const pair = weave ? [tile, stitch(hex, size, false, true)] : [tile]
+      cache.set(key, pair)
+      return pair
+    }),
+  )
+  ctx.imageSmoothingQuality = 'high'
+  if (p.sections) {
+    const stacked = p.sections.axis === 'rows'
+    const center = Math.floor(copies / 2)
+    bounds.forEach((r, s) => {
+      for (let j = 0; j < copies; j++) {
+        const left = stacked ? (copies === 1 ? r.x : 0) : j * p.w + r.x
+        const top = stacked ? j * p.h + r.y : copies === 1 ? r.y : 0
+        const right = stacked && copies > 1 ? columns : left + r.w
+        const bottom = !stacked && copies > 1 ? rows : top + r.h
+        for (let y = top; y < bottom; y++)
+          for (let x = left; x < right; x++) {
+            const sx = stacked ? wrap(x, r.w) : x - j * p.w
+            const sy = r.y + wrap(y - (stacked ? j : center) * p.h - r.y, r.h)
+            const v = p.cells[sy * p.w + sx]
+            ctx.drawImage(
+              tiles[s][v][weave ? (x + y) % 2 : 0],
+              x * size,
+              y * height,
+              size,
+              height,
+            )
+          }
+      }
+    })
+    return
+  }
   // Odd-width or odd-height weave motifs alternate over two repeats.
   const nx = weave && p.w % 2 && copies > 1 ? 2 : 1
   const ny = weave && p.h % 2 && copies > 1 ? 2 : 1
@@ -157,7 +197,7 @@ export function fabric(
         const x = (i % p.w) + dx * p.w,
           y = Math.floor(i / p.w) + dy * p.h
         ctx.drawImage(
-          tiles[v][weave ? (x + y) % 2 : 0],
+          tiles[0][v][weave ? (x + y) % 2 : 0],
           x * size,
           y * height,
           size,
@@ -192,13 +232,26 @@ function repeatCanvas(
   }
 }
 
-export function chart(p: Pattern) {
+export function chart(p: Pattern, symbols = false) {
+  const bounds = regions(p)
+  const counts = bounds.map((r) => r.colors.map(() => 0))
+  const keyRows = p.colors.length + (p.sections ? 1 : 0)
+  const keyCols = Math.min(
+    bounds.length,
+    Math.max(
+      1,
+      Math.floor((p.w * 32) / 385),
+      Math.ceil((bounds.length * keyRows) / 200),
+    ),
+  )
+  const keyWidth = Math.max(385, Math.floor((p.w * 32) / keyCols))
+
   const { w: columns, h: rows } = p
   const s = 32,
     pad = 54
   const c = canvas(
-    Math.max(560, columns * s + 2 * pad),
-    rows * s + pad * 3 + p.colors.length * 36,
+    Math.max(560, keyWidth * keyCols + 2 * pad, columns * s + 2 * pad),
+    rows * s + pad * 3 + keyRows * Math.ceil(bounds.length / keyCols) * 36,
   )
   const ctx = c.getContext('2d')!
   ctx.fillStyle = 'white'
@@ -208,10 +261,19 @@ export function chart(p: Pattern) {
   ctx.fillText(p.title, pad, 40, c.width - pad * 2)
   const top = 92
   ctx.translate(pad, top)
-  p.cells.forEach((v, i) => {
-    ctx.fillStyle = p.colors[v].hex
-    ctx.fillRect((i % p.w) * s, Math.floor(i / p.w) * s, s, s)
+  eachCell(p, (i, section) => {
+    const v = p.cells[i]
+    counts[section][v]++
+    const x = (i % p.w) * s,
+      y = Math.floor(i / p.w) * s
+    if (symbols) drawSymbol(ctx, symbol(p, v), x, y, s)
+    else {
+      ctx.fillStyle = bounds[section].colors[v].hex
+      ctx.fillRect(x, y, s, s)
+    }
   })
+  ctx.fillStyle = '#333'
+  ctx.textBaseline = 'alphabetic'
   ctx.font = '15px sans-serif'
   ctx.textAlign = 'center'
   for (let axis = 0; axis < 2; axis++) {
@@ -232,24 +294,55 @@ export function chart(p: Pattern) {
         )
     }
   }
+  if (p.sections) {
+    // Leave the areas outside narrower sections uncharted.
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(0, 0, p.w * s, p.h * s)
+    for (const r of bounds) ctx.rect(r.x * s, r.y * s, r.w * s, r.h * s)
+    ctx.fillStyle = 'white'
+    ctx.fill('evenodd')
+    ctx.restore()
+    bounds.forEach((r) => {
+      ctx.strokeStyle = '#46362a'
+      ctx.lineWidth = 3
+      ctx.strokeRect(r.x * s, r.y * s, r.w * s, r.h * s)
+    })
+  }
   ctx.translate(0, rows * s + 32)
-  ctx.textAlign = 'left'
-  ctx.font = '16px sans-serif'
-  p.colors.forEach(({ hex, name }, i) => {
-    ctx.fillStyle = hex
-    ctx.fillRect(0, i * 36, 24, 24)
-    ctx.fillStyle = '#333'
-    ctx.fillText(
-      name +
-        '   ' +
-        hex +
-        '   ·   ' +
-        p.cells.filter((v) => v === i).length +
-        ' stitches',
-      36,
-      i * 36 + 18,
-      c.width - 2 * pad - 36,
+  bounds.forEach((r, section) => {
+    ctx.save()
+    ctx.translate(
+      (section % keyCols) * keyWidth,
+      Math.floor(section / keyCols) * keyRows * 36,
     )
+    ctx.textAlign = 'left'
+    if (p.sections) {
+      ctx.font = 'bold 16px sans-serif'
+      ctx.fillText(
+        'Section ' + (section + 1) + ' · ' + r.w + ' × ' + r.h,
+        0,
+        18,
+      )
+      ctx.translate(0, 36)
+    }
+    r.colors.forEach(({ hex, name }, i) => {
+      if (symbols) drawSymbol(ctx, symbol(p, i), 0, i * 36, 26)
+      const x = symbols ? 34 : 0
+      ctx.fillStyle = hex
+      ctx.fillRect(x, i * 36, 24, 24)
+      ctx.fillStyle = '#333'
+      ctx.font = '16px sans-serif'
+      ctx.textBaseline = 'alphabetic'
+      ctx.textAlign = 'left'
+      ctx.fillText(
+        name + '   ' + hex + '   ·   ' + counts[section][i] + ' stitches',
+        x + 36,
+        i * 36 + 18,
+        keyWidth - x - 45,
+      )
+    })
+    ctx.restore()
   })
   return c
 }

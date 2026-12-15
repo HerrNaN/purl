@@ -1,5 +1,9 @@
+import { regions, locate, type Sections } from './sections'
 export type Yarn = { name: string; hex: string }
 export type Pattern = {
+  sections?: Sections
+  showSymbols?: boolean
+  symbols?: string[]
   repeats?: { visible: boolean }
   id: string
   title: string
@@ -100,28 +104,39 @@ export function paint(
   color: number,
   tool: string,
   mirror: boolean,
+  editRepeats = false,
 ) {
-  const { w, h } = p,
+  const { w } = p,
     cells = p.cells.slice()
+  const bounds = regions(p)
   const mark = (x: number, y: number) => {
     // Wrap each mark after interpolation so strokes can cross tile boundaries.
-    x = wrap(x, w)
-    y = wrap(y, h)
-    cells[x + y * w] = color
-    if (mirror) cells[w - 1 - x + y * w] = color
+    const hit = locate(p, bounds, x, y, editRepeats)
+    if (!hit) return
+    cells[hit.index] = color
+    if (mirror) {
+      const r = bounds[hit.section]
+      cells[2 * r.x + r.w - 1 - hit.x + hit.y * w] = color
+    }
   }
   if (tool === 'Fill') {
-    const stack = [wrap(b.x, w) + wrap(b.y, h) * w],
-      prior = cells[stack[0]]
+    const hit = locate(p, bounds, b.x, b.y, editRepeats)
+    if (!hit) return p
+    const stack = [hit.index]
+    const prior = cells[hit.index]
     if (prior === color) return p
+    const r = bounds[hit.section]
     const region = new Set<number>()
     while (stack.length) {
       const i = stack.pop()!
       if (region.has(i) || cells[i] !== prior) continue
       region.add(i)
-      if (i % w) stack.push(i - 1)
-      if (i % w < w - 1) stack.push(i + 1)
-      stack.push(i - w, i + w)
+      const x = i % w,
+        y = Math.floor(i / w)
+      if (x > r.x) stack.push(i - 1)
+      if (x < r.x + r.w - 1) stack.push(i + 1)
+      if (y > r.y) stack.push(i - w)
+      if (y < r.y + r.h - 1) stack.push(i + w)
     }
     region.forEach((i) => mark(i % w, Math.floor(i / w)))
   } else if (tool === 'Rectangle') {
