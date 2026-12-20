@@ -2,7 +2,7 @@ import { createGpuGrid } from './GpuGrid'
 import { glyphSize, symbolAtlas } from './symbols'
 import { eachCell, parts, regions } from './sections'
 import { canvas } from './render'
-import { type Pattern, type Point } from './pattern'
+import { noMirroring, type Mirroring, type Pattern, type Point } from './pattern'
 
 // Keep the backing store at viewport size, independent of zoom, repeat
 // count and device pixel ratio. A stitch texture needs no supersampling.
@@ -18,7 +18,7 @@ export class GridSurface {
   private dotSpacing = 0
   private p!: Pattern
   private grid = true
-  private mirror = false
+  private mirror = noMirroring
   private zoom = 100
   private pan = { x: 0, y: 0 }
   private center = { x: 0, y: 0 }
@@ -131,7 +131,7 @@ export class GridSurface {
     this.gpuCanvas.height = this.height
     this.draw()
   }
-  update(p: Pattern, grid: boolean, mirror: boolean, symbols: boolean) {
+  update(p: Pattern, grid: boolean, mirror: Mirroring, symbols: boolean) {
     const resized = this.p && (this.p.w !== p.w || this.p.h !== p.h)
     const fit = resized && !p.sections && !this.p.sections
     if (resized && !fit) {
@@ -313,18 +313,30 @@ export class GridSurface {
         const width = repeat && stacked ? W : tw,
           height = repeat && !stacked ? H : th
         c.fillRect(l, t, width, height)
-        if (this.mirror) {
+        if (this.mirror.horizontal || this.mirror.vertical) {
           c.strokeStyle = '#322834'
           c.lineWidth = 2
           c.setLineDash([0.35 * u, 0.35 * u])
           c.beginPath()
-          for (
-            let a = sx + tw / 2 + Math.ceil((l - sx - tw / 2) / tw) * tw;
-            a < l + width;
-            a += tw
-          ) {
-            c.moveTo(a, t)
-            c.lineTo(a, t + height)
+          if (this.mirror.horizontal) {
+            for (
+              let a = sx + tw / 2 + Math.ceil((l - sx - tw / 2) / tw) * tw;
+              a < l + width;
+              a += tw
+            ) {
+              c.moveTo(a, t)
+              c.lineTo(a, t + height)
+            }
+          }
+          if (this.mirror.vertical) {
+            for (
+              let a = sy + th / 2 + Math.ceil((t - sy - th / 2) / th) * th;
+              a < t + height;
+              a += th
+            ) {
+              c.moveTo(l, a)
+              c.lineTo(l + width, a)
+            }
           }
           c.stroke()
           c.setLineDash([])

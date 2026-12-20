@@ -1,5 +1,5 @@
 import { regions } from './sections'
-import type { Pattern } from './pattern'
+import type { Mirroring, Pattern } from './pattern'
 // A full-screen triangle covers the viewport. One texel represents one
 // stitch, regardless of how many repeats or grid lines are on screen.
 const vertex = `#version 300 es
@@ -17,7 +17,7 @@ uniform highp sampler2D bands;
 uniform int direction; // 0 single, 1 stacked rows, 2 side-by-side columns
 uniform vec4 view; // origin x, origin y, pixels per stitch, canvas height
 uniform vec2 dots; // spacing in pixels, opacity of halfway dots
-uniform bvec3 flags; // repeat, grid, mirror
+uniform bvec4 flags; // repeat, grid, horizontal mirror, vertical mirror
 out vec4 pixel;
 
 vec4 background(vec2 point) {
@@ -66,8 +66,9 @@ void main() {
     if (min(gap.x, gap.y) < 1.0)
       color = mix(color, vec3(72,48,31) / 255.0, 0.19);
   }
-  if (flags.z && abs(local.x-start.x-span.x*0.5)*view.z < 1.0
-      && mod(stitch.y,0.7) < 0.35)
+  vec2 center = abs(local - start - span * 0.5) * view.z;
+  if ((flags.z && center.x < 1.0 && mod(stitch.y,0.7) < 0.35)
+      || (flags.w && center.y < 1.0 && mod(stitch.x,0.7) < 0.35))
     color = vec3(50,40,52) / 255.0;
   if (flags.x && flags.y) {
     if (inset < 0.0) color = mix(color, vec3(255,253,247) / 255.0, 0.32);
@@ -220,12 +221,12 @@ export function createGpuGrid(canvas: HTMLCanvasElement) {
       fade: number,
       repeat: boolean,
       grid: boolean,
-      mirror: boolean,
+      mirror: Mirroring,
     ) {
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.uniform4f(view, x, y, unit, canvas.height)
       gl.uniform2f(dots, spacing, fade)
-      gl.uniform3i(flags, +repeat, +grid, +mirror)
+      gl.uniform4i(flags, +repeat, +grid, +mirror.horizontal, +mirror.vertical)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     },
     destroy() {

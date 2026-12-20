@@ -16,6 +16,7 @@ import {
   Square,
   Hand,
   CaretsToAxisDashedVertical,
+  CaretsToAxisDashedHorizontal,
   Minus,
   Plus,
   Maximize,
@@ -28,7 +29,7 @@ import {
 import { SectionEditor } from './SectionsPanel'
 import { GridSurface } from './GridSurface'
 import { locate, regions } from './sections'
-import { paint, type Pattern, type Point } from './pattern'
+import { paint, type Mirroring, type Pattern, type Point } from './pattern'
 
 export const tools = [
   ['Pencil', Pencil, 'B'],
@@ -49,8 +50,8 @@ type Props = {
   pick: (i: number) => void
   tool: string
   select: (s: string) => void
-  mirror: boolean
-  toggleMirror: () => void
+  mirror: Mirroring
+  toggleMirror: (axis: keyof Mirroring) => void
   setRepeats: (repeats: NonNullable<Pattern['repeats']>) => void
   resize: () => void
   help: () => void
@@ -490,11 +491,21 @@ export default function Board({
         <i />
         <button
           aria-label="Mirror horizontally"
-          aria-pressed={mirror}
+          aria-pressed={mirror.horizontal}
+          aria-keyshortcuts="M"
           title="Mirror horizontally (M)"
-          onClick={toggleMirror}
+          onClick={() => toggleMirror('horizontal')}
         >
           <CaretsToAxisDashedVertical />
+        </button>
+        <button
+          aria-label="Mirror vertically"
+          aria-pressed={mirror.vertical}
+          aria-keyshortcuts="Shift+M"
+          title="Mirror vertically (Shift + M)"
+          onClick={() => toggleMirror('vertical')}
+        >
+          <CaretsToAxisDashedHorizontal />
         </button>
       </div>
       <div className="zoom float">
