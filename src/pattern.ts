@@ -97,13 +97,16 @@ export function resized(p: Pattern, w: number, h: number): Pattern {
 }
 
 export type Point = { x: number; y: number }
+export type Mirroring = { horizontal: boolean; vertical: boolean }
+export const noMirroring: Mirroring = { horizontal: false, vertical: false }
+
 export function paint(
   p: Pattern,
   a: Point,
   b: Point,
   color: number,
   tool: string,
-  mirror: boolean,
+  mirror: Mirroring,
   editRepeats = false,
 ) {
   const { w } = p,
@@ -114,10 +117,12 @@ export function paint(
     const hit = locate(p, bounds, x, y, editRepeats)
     if (!hit) return
     cells[hit.index] = color
-    if (mirror) {
-      const r = bounds[hit.section]
-      cells[2 * r.x + r.w - 1 - hit.x + hit.y * w] = color
-    }
+    const r = bounds[hit.section]
+    const mx = 2 * r.x + r.w - 1 - hit.x
+    const my = 2 * r.y + r.h - 1 - hit.y
+    if (mirror.horizontal) cells[hit.y * w + mx] = color
+    if (mirror.vertical) cells[my * w + hit.x] = color
+    if (mirror.horizontal && mirror.vertical) cells[my * w + mx] = color
   }
   if (tool === 'Fill') {
     const hit = locate(p, bounds, b.x, b.y, editRepeats)

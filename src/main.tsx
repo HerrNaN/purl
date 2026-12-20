@@ -24,9 +24,11 @@ import { SectionPicker } from './SectionsPanel'
 import Board, { tools } from './Board'
 import {
   blank,
+  noMirroring,
   patternId,
   sample,
   resized,
+  type Mirroring,
   type Pattern,
   type Yarn,
 } from './pattern'
@@ -100,7 +102,7 @@ function App() {
   const [mode, setMode] = useState<Fabric>('Knit')
   const [renderer, setRenderer] = useState('')
   const [tool, setTool] = useState('Pencil')
-  const [mirror, setMirror] = useState(false)
+  const [mirror, setMirror] = useState(noMirroring)
   const [modal, open] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [editing, setEditing] = useState(-1)
@@ -163,6 +165,9 @@ function App() {
     setFuture(future.slice(0, -1))
     setPast([...past, p])
   }
+  function toggleMirror(axis: keyof Mirroring) {
+    setMirror((current) => ({ ...current, [axis]: !current[axis] }))
+  }
   function switchTo(next: Pattern, all = library) {
     setLibrary([next, ...all.filter((item) => item.id !== next.id)])
     focusSection(0)
@@ -170,7 +175,7 @@ function App() {
     setPast([])
     setFuture([])
     setTool('Pencil')
-    setMirror(false)
+    setMirror(noMirroring)
     close()
     setDrawer(false)
   }
@@ -228,7 +233,7 @@ function App() {
         setDrawer(false)
       }
       if (k === 's') setTool('Sections')
-      if (k === 'm') setMirror(!mirror)
+      if (k === 'm') toggleMirror(e.shiftKey ? 'vertical' : 'horizontal')
       if (k === '?') open('Keyboard shortcuts')
       const match = tools.find((t) => t[2].toLowerCase() === k)
       if (match) setTool(match[0])
@@ -325,7 +330,7 @@ function App() {
           tool={tool}
           select={setTool}
           mirror={mirror}
-          toggleMirror={() => setMirror(!mirror)}
+          toggleMirror={toggleMirror}
           setRepeats={(repeats) => update({ ...p, repeats })}
           resize={() => (p.sections ? setTool('Sections') : dimensions(false))}
           help={() => open('Keyboard shortcuts')}
@@ -714,7 +719,8 @@ function App() {
             [
               ...tools.map(([name, , k]) => [name, k]),
               ['Sections', 'S'],
-              ['Mirror', 'M'],
+              ['Mirror horizontally', 'M'],
+              ['Mirror vertically', 'Shift + M'],
               ['Fit to view', '0'],
               ['Select yarn', '1 – 9'],
               ['Undo', 'Ctrl / ⌘ Z'],

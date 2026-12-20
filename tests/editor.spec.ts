@@ -42,6 +42,63 @@ test('drawing, history, mirror, fill and local saving', async ({ page }) => {
   await expect(page.getByText('41 × 35')).toBeVisible()
 })
 
+test('mirror axes work independently and together in section repeats', async ({
+  page,
+}) => {
+  await newPattern(page)
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true })
+  await button('Sections').click()
+  await button('Side by side').click()
+  await button('Split section').click()
+  await page.getByLabel('Rows', { exact: true }).fill('4')
+  await button('Apply').click()
+  await button('Done').click()
+
+  const box = (await page.locator('.sheet').boundingBox())!
+  const clickCell = (x: number, y: number) =>
+    page.mouse.click(
+      box.x + ((x + 0.5) * box.width) / 12,
+      box.y + ((y + 0.5) * box.height) / 10,
+    )
+  const marked = () =>
+    page.evaluate(() => {
+      const [{ cells, w }] = JSON.parse(localStorage.getItem('purl.library.v1')!)
+      return cells.flatMap((color: number, i: number) =>
+        color === 1 ? [[i % w, Math.floor(i / w)]] : [],
+      )
+    })
+
+  await page.keyboard.press('Shift+M')
+  await expect(button('Mirror vertically')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(button('Mirror horizontally')).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  )
+  await clickCell(7, 3)
+  await expect.poll(marked).toEqual([
+    [7, 3],
+    [7, 6],
+  ])
+  await page.getByTitle('Undo').click()
+  await expect.poll(marked).toEqual([])
+
+  await button('Mirror horizontally').click()
+  await page.getByRole('switch', { name: 'Show repeats' }).click()
+  await button('Repeat options').click()
+  await page.getByRole('switch', { name: 'Edit repeats' }).click()
+  await clickCell(7, 7)
+  await expect.poll(marked).toEqual([
+    [7, 3],
+    [10, 3],
+    [7, 6],
+    [10, 6],
+  ])
+})
+
 test('custom yarn, resize, weave and both PNG downloads', async ({ page }) => {
   await page.getByTitle('Add yarn').click()
   await page.getByLabel('Yarn name').fill('Lilac')
@@ -281,6 +338,26 @@ async function pixelAt(page: Page, x: number, y: number) {
     return Array.from(ctx.getImageData(0, 0, 1, 1).data)
   }, png.toString('base64'))
 }
+
+test('each mirror toggle shows its guide across the chart', async ({ page }) => {
+  await newPattern(page)
+  await page.getByTitle('Toggle grid').click()
+  const box = (await page.locator('.sheet').boundingBox())!
+  const sample = (x: number, y: number) =>
+    pixelAt(
+      page,
+      Math.floor(box.x + (x * box.width) / 12),
+      Math.floor(box.y + (y * box.height) / 10),
+    )
+  const guide = [50, 40, 52, 255]
+  const blank = [255, 246, 226, 255]
+  await page.keyboard.press('m')
+  await expect.poll(() => sample(6, 1.5)).toEqual(guide)
+  await expect.poll(() => sample(1.5, 5)).toEqual(blank)
+  await page.getByRole('button', { name: 'Mirror vertically' }).click()
+  await expect.poll(() => sample(1.5, 5)).toEqual(guide)
+  await expect.poll(() => sample(6, 1.5)).toEqual(guide)
+})
 
 test('WebGL recovers edits made during context loss', async ({ page }) => {
   const surface = page.locator('.surface')
